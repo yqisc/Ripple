@@ -1,6 +1,7 @@
 """Hardware-independent motion/session logic. Importing this opens no devices."""
 from dataclasses import dataclass
 import math
+from gantry_grid import FlowerGrid
 
 
 def find_arduino_port(ports):
@@ -101,6 +102,17 @@ class Controller:
         self._last_vector = (0.0, 0.0)
         self._servo_settle_until = 0.0
         self._servo_target = None
+        self.motion_space = 'Free'
+        self.grid = FlowerGrid()
+        self.grid_keyboard_mode = 'Continuous cursor'
+        self.supports_grid_targets = False
+        self.grid_cursor = self.grid_target = self.grid_selection = None
+        self.grid_status = ''
+        self._grid_tick_at = self.clock()
+        self._grid_previous_keys = set()
+        self._grid_presses = []
+        self._grid_cursor_press_pending = False
+        self._last_point = None
 
     def _show_bounds(self, bounds):
         s = self.state
@@ -108,6 +120,7 @@ class Controller:
         s.bed_x, s.bed_y = s.max_x - s.min_x, s.max_y - s.min_y
 
     def connect(self):
+        self.supports_grid_targets = False
         self.state = State(connected=True, message='Waiting for controller…')
         self._show_bounds(self.bounds)
         self._reference_pending = None
@@ -128,6 +141,13 @@ class Controller:
         self.hand_open = False
         self._unclear_since = None
         self.state.command_x = self.state.command_y = 0.0
+        self.grid_cursor = self.grid_target = self.grid_selection = None
+        self.grid_status = ''
+        self._grid_tick_at = self.clock()
+        self._grid_previous_keys = set()
+        self._grid_presses = []
+        self._grid_cursor_press_pending = False
+        self._last_point = None
 
     def stop(self, message='Stopped. Enable motion to resume.', close=False):
         self.state.armed = False
@@ -142,6 +162,7 @@ class Controller:
         self.state.message = message
 
     def disconnect(self):
+        self.supports_grid_targets = False
         self.state = State(message='Disconnected. Reconnect and set a new startup reference.')
         self._show_bounds(self.bounds)
         self.clear_input()
@@ -185,6 +206,46 @@ class Controller:
         self.stop('Mode changed. Enable motion when ready.')
         self.mode = mode
 
+    def configure_grid(self, grid, motion_space=None):
+        if not isinstance(grid, FlowerGrid):
+            raise ValueError('Enter valid flower grid dimensions and spacing.')
+        space = self.motion_space if motion_space is None else motion_space
+        if space not in ('Free', 'Flower grid'):
+            raise ValueError('Choose Free or Flower grid motion.')
+        if grid != self.grid or space != self.motion_space:
+            self.stop('Flower grid changed. Enable motion again when ready.')
+            self.grid, self.motion_space = grid, space
+
+    def set_motion_space(self, space):
+        self.configure_grid(self.grid, space)
+
+    def set_grid_keyboard_mode(self, mode):
+        if mode not in ('Continuous cursor', 'One flower per press'):
+            raise ValueError('Choose Continuous cursor or One flower per press.')
+        if mode != self.grid_keyboard_mode:
+            self.stop('Grid keyboard style changed. Enable motion again when ready.')
+            self.grid_keyboard_mode = mode
+
+    def set_jog_key(self, key, down):
+        """Retain short physical press edges even between control timer ticks."""
+        if key not in ('w', 'a', 's', 'd'):
+            return
+        if not down:
+            self.keys.discard(key)
+            return
+        if self.mode != 'Keyboard' or not self.state.armed:
+            return
+        if key not in self.keys:
+            if self.motion_space == 'Flower grid':
+                self._grid_cursor_press_pending = True
+            if self.motion_space == 'Flower grid' and self.grid_keyboard_mode == 'One flower per press':
+                self._grid_presses.append(key)
+            self.keys.add(key)
+
+    def _grid_bounds(self):
+        s = self.state
+        return (s.min_x, s.max_x, s.min_y, s.max_y) if s.limits_enabled else None
+
     def initialize(self, x, y):
         s = self.state
         if not (s.connected and s.compatible) or s.armed or s.moving or self._config_pending:
@@ -210,7 +271,19 @@ class Controller:
             raise ValueError('Wait for fresh controller status before enabling motion.')
         if self.mode == 'Hand tracking' and not (self.hand_target is not None and self.hand_open and self.clock() - self.hand_seen < self.INPUT_TIMEOUT):
             raise ValueError('Start the camera, calibrate, and show an open palm first.')
+        if self.motion_space == 'Flower grid':
+            if not self.supports_grid_targets:
+                raise ValueError('Flower grid requires updated firmware: upload firmware/Ripple_Velocity/Ripple_Velocity.ino (CAPS GRID_TARGET). Free motion still works with protocol 4.')
+            if self.grid.nearest((s.x, s.y), self._grid_bounds()) is None:
+                raise ValueError('No flowers are inside the machine travel bounds. Edit the grid or machine bounds.')
         self.keys.clear()
+        self._grid_previous_keys = set()
+        self._grid_presses = []
+        self._grid_cursor_press_pending = False
+        self.grid_cursor = (s.x, s.y) if self.motion_space == 'Flower grid' else None
+        self.grid_target = self.grid_selection = None
+        self._last_point = None
+        self._grid_tick_at = self.clock()
         self._last_velocity = -math.inf
         s.armed = True
         s.message = 'Motion enabled. Hold WASD to move; E controls the servo independently.'
@@ -285,6 +358,7 @@ class Controller:
                     raise ValueError('Invalid controller calibration.')
                 s.steps_per_mm, s.motor_rate = calibration[:2]
                 s.compatible = True
+                self.supports_grid_targets = False
                 s.armed = s.initialized = False
                 s.limits_enabled = True
                 s.override_until = 0
@@ -296,6 +370,8 @@ class Controller:
                 self.configure(self.bounds, self.drive)
                 s.message = 'Confirm the payload’s measured startup position; (0, 0) only if it is at home.'
                 self._last_feedback = self.clock()
+            elif fields[0] == 'CAPS' and s.compatible:
+                self.supports_grid_targets = 'GRID_TARGET' in fields[1:]
             elif fields[0] == 'STATE' and s.compatible:
                 if len(fields) != 7 or any(fields[i] not in ('0', '1') for i in (1, 2, 5)):
                     raise ValueError('Invalid controller state.')
@@ -393,6 +469,9 @@ class Controller:
         if not math.isfinite(self.speed) or self.speed <= 0:
             self.stop('Enter a positive travel speed.', close=True)
             return
+        if self.motion_space == 'Flower grid':
+            self._tick_grid(now)
+            return
         if self.mode == 'Keyboard':
             x, y = keyboard_vector(self.keys)
             vx, vy = x * self.speed, y * self.speed
@@ -411,3 +490,76 @@ class Controller:
             self.send(f'V {vector[0]:.3f} {vector[1]:.3f}')
             self._last_velocity, self._last_vector = now, vector
         s.message = self.blocked_description() if s.blocked else ('Motion enabled · hold WASD to move' if self.mode == 'Keyboard' else 'Following calibrated hand target')
+
+    def _tick_grid(self, now):
+        s = self.state
+        bounds = self._grid_bounds()
+        if not self.supports_grid_targets:
+            self.stop('Flower grid capability lost. Upload the updated firmware and reconnect.', close=True)
+            return
+        if self.grid.index_ranges(bounds) is None:
+            self.stop('No flowers inside active machine bounds. Edit grid or bounds.', close=True)
+            return
+        dt = min(0.1, max(0.0, now - self._grid_tick_at))
+        self._grid_tick_at = now
+        selected = None
+        if self.mode == 'Hand tracking':
+            if self.hand_target is not None and self.hand_open:
+                self.grid_cursor = self.hand_target
+                selected = self.grid.nearest(self.grid_cursor, bounds)
+        elif self.grid_keyboard_mode == 'Continuous cursor':
+            dx, dy = keyboard_vector(self.keys)
+            if dx or dy or self._grid_cursor_press_pending:
+                cursor = self.grid.clamp_cursor(self.grid_cursor or (s.x, s.y), bounds)
+                self.grid_cursor = self.grid.clamp_cursor((cursor[0] + dx * self.speed * dt,
+                                                          cursor[1] + dy * self.speed * dt), bounds)
+                selected = self.grid.nearest(self.grid_cursor, bounds)
+            self._grid_cursor_press_pending = False
+            # Key release leaves the last selected flower active until arrival.
+        else:
+            pressed = list(self._grid_presses)
+            pressed.extend(sorted(self.keys - self._grid_previous_keys - set(pressed)))
+            self._grid_presses.clear()
+            for key in pressed:
+                origin = self.grid_selection or self.grid.nearest((s.x, s.y), bounds)
+                # A non-grid reference is valid. First press enters the nearest
+                # flower; subsequent presses move one flower in that direction.
+                if self.grid_selection is None and math.dist((s.x, s.y), origin.position) > max(0.02, 1 / s.steps_per_mm):
+                    selected = origin
+                else:
+                    r0, r1, c0, c1 = self.grid.index_ranges(bounds)
+                    row = max(r0 + 1, min(r1 + 1, origin.row + int(key == 'w') - int(key == 's')))
+                    col = max(c0 + 1, min(c1 + 1, origin.column + int(key == 'd') - int(key == 'a')))
+                    selected = self.grid.point(row, col)
+                self.grid_selection = selected
+                self.grid_cursor = selected.position
+        self._grid_previous_keys = set(self.keys)
+        if selected is not None:
+            self.grid_selection = selected
+            self.grid_target = selected.position
+        if self.grid_target is None:
+            self.grid_status = 'Grid ready. Press WASD to select a flower; startup position is unchanged.'
+            if now - self._last_velocity >= self.HEARTBEAT:
+                self.send('V 0.000 0.000')
+                self._last_velocity = now
+            s.message = self.grid_status
+            return
+        target = (*self.grid_target, self.speed)
+        # Dense grids or hand jitter can change selection at 50 Hz. Send only
+        # the latest goal at the 10 Hz heartbeat, keeping 9600-baud queues short
+        # so STOP cannot sit behind a history of obsolete destinations.
+        if self._last_point is None or now - self._last_velocity >= self.HEARTBEAT:
+            self.send('P ' + ' '.join(f'{value:.3f}' for value in target))
+            self._last_point = target
+            self._last_velocity = now
+        dx, dy = self.grid_target[0] - s.x, self.grid_target[1] - s.y
+        distance = math.hypot(dx, dy)
+        if distance > max(0.02, 1 / s.steps_per_mm):
+            s.command_x, s.command_y = dx / distance * self.speed, dy / distance * self.speed
+            action = 'Moving to'
+        else:
+            s.command_x = s.command_y = 0.0
+            action = 'At'
+        flower = self.grid_selection
+        self.grid_status = f'{action} flower row {flower.row}, column {flower.column} · X {flower.x:g}, Y {flower.y:g} mm'
+        s.message = self.blocked_description() if s.blocked else self.grid_status

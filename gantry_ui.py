@@ -17,12 +17,13 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
-    QPushButton, QProgressBar, QScrollArea, QSizePolicy, QTabWidget, QVBoxLayout, QWidget,
+    QPushButton, QProgressBar, QScrollArea, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from gantry_camera import HandCalibration, HandMapping, HandTracker
 from gantry_control import Controller, DriveMapping, find_arduino_port, validate_bounds
 from gantry_diagnostics import MotionDiagnostics
+from gantry_grid import FlowerGrid
 from gantry_simulator import DemoTransport
 
 
@@ -46,8 +47,8 @@ QPushButton#primary:hover { background: #a4f1d1; }
 QPushButton#primary:disabled { background: #284f44; color: #829f95; border-color: #284f44; }
 QPushButton#stop { background: #6a2b38; border-color: #bd5364; color: #ffe2e7; font-size: 16px; padding: 13px; }
 QPushButton#stop:hover { background: #8e3549; }
-QComboBox, QDoubleSpinBox { background: #101923; border: 1px solid #3a4a5c; border-radius: 5px; padding: 7px; min-height: 20px; }
-QComboBox:disabled, QDoubleSpinBox:disabled { color: #758496; }
+QComboBox, QDoubleSpinBox, QSpinBox { background: #101923; border: 1px solid #3a4a5c; border-radius: 5px; padding: 7px; min-height: 20px; }
+QComboBox:disabled, QDoubleSpinBox:disabled, QSpinBox:disabled { color: #758496; }
 QCheckBox { spacing: 8px; font-weight: 400; }
 QCheckBox::indicator { width: 15px; height: 15px; border: 1px solid #698195; border-radius: 3px; background: #101923; }
 QCheckBox::indicator:checked { background: #77dfb5; border: 2px solid #c0ffe4; }
@@ -96,6 +97,9 @@ class Workspace(QWidget):
             return s.x - self.span_mm / 2, s.x + self.span_mm / 2, s.y - self.span_mm / 2, s.y + self.span_mm / 2
         x0, x1 = min(s.min_x, s.x if s.initialized else s.min_x), max(s.max_x, s.x if s.initialized else s.max_x)
         y0, y1 = min(s.min_y, s.y if s.initialized else s.min_y), max(s.max_y, s.y if s.initialized else s.max_y)
+        if self.controller.motion_space == 'Flower grid':
+            gx0, gx1, gy0, gy1 = self.controller.grid.extents
+            x0, x1, y0, y1 = min(x0, gx0), max(x1, gx1), min(y0, gy0), max(y1, gy1)
         pad = max(x1 - x0, y1 - y0) * 0.07
         return x0 - pad, x1 + pad, y0 - pad, y1 + pad
 
@@ -149,6 +153,25 @@ class Workspace(QWidget):
             p.setPen(QPen(QColor('#7599b0'), 1)); p.drawLine(point(0, y0), point(0, y1))
         if y0 <= 0 <= y1:
             p.setPen(QPen(QColor('#7599b0'), 1)); p.drawLine(point(x0, 0), point(x1, 0))
+        if self.controller.motion_space == 'Flower grid':
+            selected = self.controller.grid_selection
+            for flower in self.controller.grid.visible_flowers((x0, x1, y0, y1), max_points=2000):
+                allowed = (not s.limits_enabled or
+                           s.min_x <= flower.x <= s.max_x and s.min_y <= flower.y <= s.max_y)
+                p.setPen(QPen(QColor('#9fc7ed' if allowed else '#6c5960'), 1))
+                p.setBrush(QColor('#4c83ac' if allowed else '#453842'))
+                p.drawEllipse(point(flower.x, flower.y), 3.5, 3.5)
+            # Draw selection separately so large-grid display sampling never hides it.
+            if selected is not None:
+                target = point(selected.x, selected.y)
+                p.setPen(QPen(QColor('#ffcf79'), 2)); p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(target, 11, 11)
+                p.drawText(target + QPointF(14, 22), f'FLOWER R{selected.row} C{selected.column}')
+            if self.controller.grid_cursor is not None:
+                raw = point(*self.controller.grid_cursor)
+                p.setPen(QPen(QColor('#b5a2ff'), 2))
+                p.drawLine(raw + QPointF(-6, -6), raw + QPointF(6, 6))
+                p.drawLine(raw + QPointF(-6, 6), raw + QPointF(6, -6))
         if s.initialized:
             xy = (s.x, s.y)
             if not self.trail or math.dist(self.trail[-1], xy) >= 0.02:
@@ -156,7 +179,7 @@ class Workspace(QWidget):
             p.setPen(QPen(QColor('#5bb99d'), 2))
             for first, second in zip(self.trail, list(self.trail)[1:]):
                 p.drawLine(point(*first), point(*second))
-            if self.controller.hand_target is not None:
+            if self.controller.hand_target is not None and self.controller.motion_space == 'Free':
                 target = point(*self.controller.hand_target)
                 p.setPen(QPen(QColor('#f3bb72'), 2))
                 p.drawLine(target + QPointF(-7, 0), target + QPointF(7, 0))
@@ -264,6 +287,16 @@ class GantryWindow(QMainWindow):
         side.addWidget(group)
 
         group = QGroupBox('03  Motion'); layout = QVBoxLayout(group)
+        self.motion_space_combo = QComboBox(); self.motion_space_combo.addItems(['Free', 'Flower grid'])
+        self.motion_space_combo.setToolTip('Free: held-key velocity or hand following. Flower grid: select the closest flower and finish there when keys are released. STOP always stops immediately.')
+        self.motion_space_combo.currentTextChanged.connect(self.change_motion_space)
+        layout.addWidget(self.motion_space_combo)
+        self.grid_keyboard_combo = QComboBox(); self.grid_keyboard_combo.addItems(['Continuous cursor', 'One flower per press'])
+        self.grid_keyboard_combo.setToolTip('Continuous cursor: held WASD moves the input cursor and release finishes at its nearest flower. One flower per press: each physical press selects one adjacent flower; holding does not repeat. The first press from an off-grid startup position selects its nearest flower.')
+        self.grid_keyboard_combo.currentTextChanged.connect(self.change_grid_keyboard_mode)
+        layout.addWidget(self.grid_keyboard_combo)
+        self.grid_settings_button = button('Grid settings…', self.show_grid_settings)
+        layout.addWidget(self.grid_settings_button)
         self.mode_combo = QComboBox(); self.mode_combo.addItems(['Keyboard', 'Hand tracking'])
         self.mode_combo.currentTextChanged.connect(self.change_mode); layout.addWidget(self.mode_combo)
         row = QHBoxLayout(); row.addWidget(QLabel('Travel speed'))
@@ -347,7 +380,9 @@ class GantryWindow(QMainWindow):
         camera_panel = QWidget(); camera_layout = QVBoxLayout(camera_panel)
         camera_layout.addWidget(camera_controls); camera_layout.addWidget(self.preview, 1)
         self.tabs.addTab(camera_panel, 'Camera + hand tracking'); main.addWidget(self.tabs, 1)
-        main.addWidget(text_label('● Payload position    + Hand target    ·    Position is estimated from commanded motor steps.', True))
+        self.map_legend = text_label('● Payload position    + Hand target    ·    Position is estimated from emitted motor steps.', True)
+        main.addWidget(self.map_legend)
+        self.grid_feedback = text_label('', True); main.addWidget(self.grid_feedback)
         self.status = QLabel(); self.status.setWordWrap(True); self.status.setObjectName('status'); main.addWidget(self.status)
         limit_row = QHBoxLayout(); self.limits_status = text_label('', True); limit_row.addWidget(self.limits_status, 1)
         limit_row.addWidget(button('Limits / override…', self.show_limits)); main.addLayout(limit_row)
@@ -357,7 +392,7 @@ class GantryWindow(QMainWindow):
     def _build_machine_settings(self):
         panel = QWidget(); layout = QVBoxLayout(panel)
         group = QGroupBox('Travel bounds in payload coordinates'); group_layout = QGridLayout(group)
-        group_layout.addWidget(text_label('These are software coordinates, not detected physical end stops. At home (0, 0), A and S are blocked with the default positive bounds. Moving inward remains available.', True), 0, 0, 1, 4)
+        group_layout.addWidget(text_label('Machine bounds apply to both Free and Flower grid. Negative minimums are supported: include a negative startup parking position here. The grid origin stays at flower row 1, column 1 = (0, 0). These are software coordinates, not detected end stops.', True), 0, 0, 1, 4)
         self.bound_spins = []
         for i, (name, value) in enumerate(zip(('X minimum', 'X maximum', 'Y minimum', 'Y maximum'), self.controller.bounds)):
             spin = QDoubleSpinBox(); spin.setRange(-1_000_000, 1_000_000); spin.setDecimals(3); spin.setValue(value); spin.setSuffix(' mm')
@@ -365,6 +400,25 @@ class GantryWindow(QMainWindow):
             group_layout.addWidget(spin, 1 + i // 2, (i % 2) * 2 + 1)
             self.bound_spins.append(spin)
         layout.addWidget(group)
+        group = QGroupBox('Flower grid'); self.grid_group = group; group_layout = QVBoxLayout(group)
+        group_layout.addWidget(text_label('Flower (row, column) = ((column − 1) × d, (row − 1) × d) mm. Rows increase +Y; columns increase +X. The same spacing d applies to both axes.', True))
+        form = QGridLayout()
+        self.grid_rows = QSpinBox(); self.grid_rows.setRange(1, 10000); self.grid_rows.setValue(self.controller.grid.rows)
+        self.grid_columns = QSpinBox(); self.grid_columns.setRange(1, 10000); self.grid_columns.setValue(self.controller.grid.columns)
+        self.grid_spacing = QDoubleSpinBox(); self.grid_spacing.setRange(0.001, 1_000_000); self.grid_spacing.setDecimals(3); self.grid_spacing.setValue(self.controller.grid.spacing); self.grid_spacing.setSuffix(' mm')
+        for row, (label, widget) in enumerate((('Rows (a)', self.grid_rows), ('Columns (b)', self.grid_columns), ('Spacing (d)', self.grid_spacing))):
+            form.addWidget(QLabel(label), row, 0); form.addWidget(widget, row, 1)
+        group_layout.addLayout(form)
+        self.grid_extent_label = text_label('', True); group_layout.addWidget(self.grid_extent_label)
+        for widget in (self.grid_rows, self.grid_columns, self.grid_spacing):
+            widget.valueChanged.connect(self._grid_edit_changed)
+        self.grid_apply_button = button('Apply flower grid', self.apply_flower_grid)
+        group_layout.addWidget(self.grid_apply_button)
+        self.grid_status_label = text_label('', True); group_layout.addWidget(self.grid_status_label)
+        group_layout.addWidget(text_label('Apply stops/disarms motion; it does not move or reference the payload. Select Flower grid under Motion. Continuous cursor: held WASD selects the nearest allowed flower, then key release finishes there. One flower per press: a press selects one neighbor, holding does not repeat; the first press from off-grid selects the nearest flower. STOP/Esc, input loss and focus loss stop immediately, even between flowers.', True))
+        group_layout.addWidget(text_label('A measured startup position may be outside the flower grid, including negative X/Y. Set machine minimums to include that parking area; initialization does not snap or move it. Save grid options with Apply and save defaults below.', True))
+        layout.addWidget(group)
+        self._grid_edit_changed()
         group = QGroupBox('Motor layout and axis directions'); group_layout = QVBoxLayout(group)
         self.drive_combo = QComboBox(); self.drive_combo.addItem('CoreXY (existing belt mapping)', 0); self.drive_combo.addItem('Independent X/Y motors', 1)
         group_layout.addWidget(self.drive_combo)
@@ -398,6 +452,34 @@ class GantryWindow(QMainWindow):
         self.tabs.setCurrentIndex(2)
         self.machine_scroll.ensureWidgetVisible(self.override_group)
 
+    def show_grid_settings(self):
+        self.tabs.setCurrentIndex(2)
+        self.machine_scroll.ensureWidgetVisible(self.grid_group)
+
+    def _grid_values(self):
+        return FlowerGrid(rows=self.grid_rows.value(), columns=self.grid_columns.value(), spacing=self.grid_spacing.value())
+
+    def _grid_edit_changed(self, *_):
+        try:
+            grid = self._grid_values()
+            self.grid_extent_label.setText(f'{grid.rows} rows × {grid.columns} columns · X 0 to {grid.extents[1]:g} mm · Y 0 to {grid.extents[3]:g} mm')
+            self.grid_apply_button.setEnabled(True)
+        except ValueError as exc:
+            self.grid_extent_label.setText(str(exc)); self.grid_apply_button.setEnabled(False)
+
+    def apply_flower_grid(self):
+        def apply():
+            grid = self._grid_values()
+            self.controller.stop('Applying flower grid. Enable motion again when ready.')
+            self.controller.configure_grid(grid, self.motion_space_combo.currentText())
+        self._safe(apply)
+
+    def change_motion_space(self, space):
+        self._safe(lambda: self.controller.set_motion_space(space))
+
+    def change_grid_keyboard_mode(self, mode):
+        self._safe(lambda: self.controller.set_grid_keyboard_mode(mode))
+
     def _machine_values(self):
         bounds = validate_bounds(tuple(spin.value() for spin in self.bound_spins))
         drive = DriveMapping(self.drive_combo.currentData(), self.swap_axes.isChecked(), self.invert_x.isChecked(), self.invert_y.isChecked())
@@ -406,8 +488,10 @@ class GantryWindow(QMainWindow):
     def apply_machine_settings(self, checked=False, save=False):
         try:
             bounds, drive = self._machine_values()
+            grid = self._grid_values()
             changed_mapping = drive != self.controller.drive
             self.controller.configure(bounds, drive)
+            self.controller.configure_grid(grid, self.motion_space_combo.currentText())
             self._clear_calibration('Machine settings changed. Calibrate the hand again.')
             if changed_mapping:
                 self.confirm_reference.setChecked(False); self.workspace.trail.clear()
@@ -415,7 +499,7 @@ class GantryWindow(QMainWindow):
                 if self.settings_path is None:
                     self.controller.state.message += ' Demo mode does not save defaults.'
                 else:
-                    payload = {'bounds': bounds, 'drive': {'mode': drive.mode, 'swap': drive.swap, 'invert_x': drive.invert_x, 'invert_y': drive.invert_y}, 'speed': self.speed.value(), 'servo_key_mode': self.servo_mode_combo.currentText()}
+                    payload = {'bounds': bounds, 'drive': {'mode': drive.mode, 'swap': drive.swap, 'invert_x': drive.invert_x, 'invert_y': drive.invert_y}, 'speed': self.speed.value(), 'servo_key_mode': self.servo_mode_combo.currentText(), 'motion_space': self.controller.motion_space, 'grid_keyboard_mode': self.controller.grid_keyboard_mode, 'flower_grid': {'rows': grid.rows, 'columns': grid.columns, 'spacing': grid.spacing}}
                     self.settings_path.write_text(json.dumps(payload, indent=2) + '\n')
                     self.controller.state.message += ' Defaults saved for next launch.'
         except (ValueError, OSError) as exc:
@@ -440,12 +524,32 @@ class GantryWindow(QMainWindow):
             speed = float(payload.get('speed', 3))
             if not math.isfinite(speed) or not 0 < speed <= 1_000_000:
                 raise ValueError('Invalid saved speed.')
+            space = payload.get('motion_space', 'Free')
+            if space not in ('Free', 'Flower grid'):
+                raise ValueError('Invalid saved motion space.')
+            grid_values = payload.get('flower_grid', {})
+            if not isinstance(grid_values, dict):
+                raise ValueError('Invalid saved flower grid.')
+            grid = FlowerGrid(**grid_values)
+            grid_keyboard_mode = payload.get('grid_keyboard_mode', 'Continuous cursor')
+            if grid_keyboard_mode not in ('Continuous cursor', 'One flower per press'):
+                raise ValueError('Invalid saved grid keyboard style.')
             self.controller.configure(bounds, drive)
+            self.controller.configure_grid(grid, space)
+            self.controller.set_grid_keyboard_mode(grid_keyboard_mode)
             for spin, value in zip(self.bound_spins, bounds): spin.setValue(value)
             self.drive_combo.setCurrentIndex(drive.mode); self.swap_axes.setChecked(drive.swap)
             self.invert_x.setChecked(drive.invert_x); self.invert_y.setChecked(drive.invert_y)
             self.speed.setValue(speed)
             self.servo_mode_combo.setCurrentText(servo_mode)
+            for widget, value in ((self.grid_rows, grid.rows), (self.grid_columns, grid.columns), (self.grid_spacing, grid.spacing)):
+                widget.setValue(value)
+            self.motion_space_combo.blockSignals(True)
+            self.motion_space_combo.setCurrentText(space)
+            self.motion_space_combo.blockSignals(False)
+            self.grid_keyboard_combo.blockSignals(True)
+            self.grid_keyboard_combo.setCurrentText(grid_keyboard_mode)
+            self.grid_keyboard_combo.blockSignals(False)
             self.controller.state.message = 'Saved machine setup loaded. Connect and confirm the measured startup position.'
         except (ValueError, KeyError, TypeError, OSError) as exc:
             self.controller.state.message = f'Could not load saved machine setup: {exc}'
@@ -616,10 +720,10 @@ class GantryWindow(QMainWindow):
             return
         if down:
             self.workspace.setFocus(Qt.FocusReason.OtherFocusReason)
-            self.controller.keys.add(key)
+            self.controller.set_jog_key(key, True)
             self.motion_diagnostics.event(f'On-screen {key.upper()} pressed')
         else:
-            self.controller.keys.discard(key)
+            self.controller.set_jog_key(key, False)
             self.motion_diagnostics.event(f'On-screen {key.upper()} released')
 
     def eventFilter(self, watched, event):
@@ -639,7 +743,7 @@ class GantryWindow(QMainWindow):
         if kind == QEvent.Type.KeyRelease and key in keymap and not event.isAutoRepeat():
             letter = keymap[key]
             if letter in self.controller.keys:
-                self.controller.keys.discard(letter)
+                self.controller.set_jog_key(letter, False)
                 self.motion_diagnostics.event(f'Key {letter.upper()} released')
                 return True
         if not self.isActiveWindow():
@@ -658,8 +762,8 @@ class GantryWindow(QMainWindow):
             if event.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
                 return False
             focus = QApplication.focusWidget()
-            numeric = isinstance(focus, QDoubleSpinBox) or (isinstance(focus, QLineEdit) and isinstance(focus.parentWidget(), QDoubleSpinBox))
-            editing = isinstance(focus, (QLineEdit, QDoubleSpinBox)) or (isinstance(focus, QComboBox) and focus.isEditable())
+            numeric = isinstance(focus, (QDoubleSpinBox, QSpinBox)) or (isinstance(focus, QLineEdit) and isinstance(focus.parentWidget(), (QDoubleSpinBox, QSpinBox)))
+            editing = isinstance(focus, (QLineEdit, QDoubleSpinBox, QSpinBox)) or (isinstance(focus, QComboBox) and focus.isEditable())
             if editing and not (numeric and self.controller.state.armed):
                 return False
             if QApplication.activePopupWidget() or QApplication.activeModalWidget():
@@ -678,12 +782,12 @@ class GantryWindow(QMainWindow):
         if kind != QEvent.Type.KeyPress:
             return False
         focus = QApplication.focusWidget()
-        numeric = isinstance(focus, QDoubleSpinBox) or (isinstance(focus, QLineEdit) and isinstance(focus.parentWidget(), QDoubleSpinBox))
+        numeric = isinstance(focus, (QDoubleSpinBox, QSpinBox)) or (isinstance(focus, QLineEdit) and isinstance(focus.parentWidget(), (QDoubleSpinBox, QSpinBox)))
         text_editor = (isinstance(focus, QLineEdit) and not numeric) or (isinstance(focus, QComboBox) and focus.isEditable())
         if text_editor or QApplication.activePopupWidget() or QApplication.activeModalWidget():
             self.motion_diagnostics.event(f'Key {letter.upper()} ignored: text editor or popup has focus')
             return False
-        self.controller.keys.add(letter)
+        self.controller.set_jog_key(letter, True)
         self.workspace.setFocus(Qt.FocusReason.OtherFocusReason)
         self.motion_diagnostics.event(f'Key {letter.upper()} pressed')
         return True
@@ -969,7 +1073,34 @@ class GantryWindow(QMainWindow):
 
     def _render(self):
         s = self.controller.state
-        self.status.setText(s.message)
+        in_grid = self.controller.motion_space == 'Flower grid'
+        self.grid_keyboard_combo.setVisible(in_grid and self.controller.mode == 'Keyboard')
+        self.grid_settings_button.setVisible(in_grid)
+        bounds = (s.min_x, s.max_x, s.min_y, s.max_y) if s.limits_enabled else None
+        eligible = self.controller.grid.nearest((s.x, s.y), bounds) if in_grid else None
+        grid_ready = not in_grid or (self.controller.supports_grid_targets and eligible is not None)
+        self.grid_feedback.setVisible(in_grid)
+        if in_grid:
+            selection = self.controller.grid_selection
+            cursor = self.controller.grid_cursor
+            chosen = (f'Flower row {selection.row}, col {selection.column} · X {selection.x:.3f}, Y {selection.y:.3f} mm'
+                      if selection is not None else 'No flower selected · choose a target to begin')
+            raw = f' · Input X {cursor[0]:.3f}, Y {cursor[1]:.3f} mm' if cursor is not None else ''
+            self.grid_feedback.setText(chosen + raw)
+            self.map_legend.setText('● Payload estimate    ● Flowers (gray = outside limits)    ◯ Selected flower    × Input cursor')
+        else:
+            self.grid_feedback.setText('')
+            self.map_legend.setText('● Payload position    + Hand target    ·    Position is estimated from emitted motor steps.')
+        grid_problem = None
+        if in_grid and s.connected and s.compatible and not self.controller.supports_grid_targets:
+            grid_problem = 'Flower grid needs the updated Ripple_Velocity firmware with grid targeting. Free motion remains available.'
+            self.grid_status_label.setText(grid_problem)
+        elif in_grid and eligible is None:
+            grid_problem = 'No flower lies inside the active machine bounds. Edit grid or bounds; no off-grid boundary target will be substituted.'
+            self.grid_status_label.setText(grid_problem)
+        else:
+            self.grid_status_label.setText(self.controller.grid_status or 'Grid ready. Machine bounds remain an independent restriction.')
+        self.status.setText(s.message + ('\n' + grid_problem if grid_problem else ''))
         self.speed_feedback.setText(self.motion_diagnostics.display_text())
         self.servo_button.setEnabled(s.connected and s.compatible and not self.controller._config_pending)
         target = self.controller.servo_requested_open
@@ -983,7 +1114,7 @@ class GantryWindow(QMainWindow):
         self.servo_status.setText(f'Servo: {servo_text}')
         self.connect_button.setText('Disconnect controller' if s.connected else 'Connect controller')
         self.port_combo.setEnabled(not s.connected); self.port_refresh.setEnabled(not s.connected and not self.demo)
-        self.enable_button.setEnabled(s.initialized and not s.armed and not self.controller._config_pending and not (self.controller.mode == 'Hand tracking' and (self.calibration.pending or self.mapping.anchor is None)))
+        self.enable_button.setEnabled(s.initialized and not s.armed and not self.controller._config_pending and grid_ready and not (self.controller.mode == 'Hand tracking' and (self.calibration.pending or self.mapping.anchor is None)))
         self.reference_button.setEnabled(s.compatible and not s.armed and not s.moving and not self.controller._config_pending)
         for widget in (self.reference_x, self.reference_y, self.confirm_reference):
             widget.setEnabled(not s.armed)

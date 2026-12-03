@@ -1,0 +1,183 @@
+{
+  "protocol": 4,
+  "capability": "GRID_TARGET",
+  "method": "Actual compiled Uno CPU/timer/UART/GPIO simulation; no physical devices.",
+  "cases": [
+    {
+      "name": "staging_and_boundary_endpoints",
+      "motor_steps": [
+        1600,
+        0
+      ],
+      "endpoint_xy_mm": [
+        0,
+        0
+      ],
+      "last_pulse_s": 2.5789105625,
+      "pulse_count": 4800,
+      "statuses": [
+        {
+          "t": 2.936109,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        },
+        {
+          "t": 3.0360988125,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        },
+        {
+          "t": 3.2368986875,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "corner_after_unequal_motor_ratio",
+      "motor_steps": [
+        -80,
+        0
+      ],
+      "endpoint_xy_mm": [
+        0,
+        0
+      ],
+      "last_pulse_s": 1.37072325,
+      "pulse_count": 1200,
+      "statuses": [
+        {
+          "t": 1.7361026875,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        },
+        {
+          "t": 1.8360850625,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        },
+        {
+          "t": 2.036747,
+          "line": "STATE 1 0 0.000 0.000 0 0"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "arbitrary_reference_quantization",
+      "motor_steps": [
+        1,
+        0
+      ],
+      "endpoint_xy_mm": [
+        0.0032500000000000003,
+        0.0032500000000000003
+      ],
+      "last_pulse_s": 0.5168774375,
+      "pulse_count": 1,
+      "statuses": [
+        {
+          "t": 1.034906625,
+          "line": "STATE 1 0 0.003 0.003 0 0"
+        },
+        {
+          "t": 1.1348936875,
+          "line": "STATE 1 0 0.003 0.003 0 0"
+        },
+        {
+          "t": 1.335322375,
+          "line": "STATE 1 0 0.003 0.003 0 0"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "replacement_discards_old_endpoint",
+      "motor_steps": [
+        400,
+        -400
+      ],
+      "endpoint_xy_mm": [
+        0,
+        5
+      ],
+      "last_pulse_s": 0.77712525,
+      "pulse_count": 1390,
+      "statuses": [
+        {
+          "t": 1.2362653125,
+          "line": "STATE 1 0 0.000 5.000 0 0"
+        },
+        {
+          "t": 1.336259,
+          "line": "STATE 1 0 0.000 5.000 0 0"
+        },
+        {
+          "t": 1.5370445625,
+          "line": "STATE 1 0 0.000 5.000 0 0"
+        }
+      ],
+      "errors": []
+    },
+    {
+      "name": "point_watchdog",
+      "motor_steps": [
+        1192,
+        1192
+      ],
+      "endpoint_xy_mm": [
+        14.9,
+        0
+      ],
+      "last_pulse_s": 0.90972175,
+      "pulse_count": 2384,
+      "statuses": [
+        {
+          "t": 0.839728375,
+          "line": "STATE 1 0 11.250 0.000 1 0"
+        },
+        {
+          "t": 0.954757,
+          "line": "STATE 1 0 14.900 0.000 0 0"
+        },
+        {
+          "t": 1.1387206875,
+          "line": "STATE 1 0 14.900 0.000 0 0"
+        }
+      ],
+      "errors": [
+        {
+          "t": 0.9255199375,
+          "line": "EVENT WATCHDOG"
+        }
+      ]
+    },
+    {
+      "name": "explicit_stop_cancels_point",
+      "motor_steps": [
+        567,
+        567
+      ],
+      "endpoint_xy_mm": [
+        7.0875,
+        0
+      ],
+      "last_pulse_s": 0.7009764375,
+      "pulse_count": 1134,
+      "statuses": [
+        {
+          "t": 0.728251375,
+          "line": "STATE 1 0 7.088 0.000 0 0"
+        },
+        {
+          "t": 0.9287874375,
+          "line": "STATE 1 0 7.088 0.000 0 0"
+        },
+        {
+          "t": 1.130515,
+          "line": "STATE 1 0 7.088 0.000 0 0"
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "source_sha256": "5c3497d9ea07317f0d943bd1a9c94c0927c44ac0fcafea1c32eb1e9924e62c70",
+  "board": "arduino:avr:uno",
+  "cpu_hz": 16000000
+}

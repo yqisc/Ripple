@@ -2,10 +2,13 @@
 
 Desktop gantry control with held-key WASD jogging, optional MediaPipe hand tracking, selectable cameras, an estimated payload map, editable bounds, and independent servo control with E in Hold or Toggle mode.
 
+**New: [Flower grid](FLOWER_GRID.md)** alongside Free motion, with editable rows/columns/equal spacing, nearest-flower hand targets, and Continuous cursor or One flower per press keyboard control. Machine bounds remain independent and support negative parking coordinates. Re-upload the updated sketch for `CAPS GRID_TARGET` support.
+
 ## Start here
 
 - **[Setup and operation](SETUP_AND_OPERATION.md)**: install, upload the correct Arduino sketch, launch the UI, use the included settings, establish position, and operate keyboard/servo/hand modes. Includes architecture, protocol and agent handoff notes.
 - **[Debugging](DEBUGGING.md)**: symptom-to-check guide, motor direction pin measurements, diagnostic interpretation, speed findings, MediaPipe/calibration, and the macOS Qt issue.
+- **[Flower grid](FLOWER_GRID.md)**: grid setup, both keyboard styles, hand targets, negative initialization, shared bounds and firmware capability.
 - [Integration notes](MERGE_NOTES.md): G's recognition integration versus this project's motor controller.
 - [AVR timing checks](tests/avr/README.md): optional CPU/GPIO simulation.
 

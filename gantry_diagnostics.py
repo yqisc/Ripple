@@ -20,6 +20,8 @@ class MotionDiagnostics:
         self.last_motion = None
         self.last_velocity_at = None
         self.velocity_refreshes = 0
+        self.point_command = None
+        self.point_refreshes = 0
 
     def event(self, detail, origin='UI'):
         self.events.append((self.clock(), origin, detail[:180]))
@@ -28,6 +30,22 @@ class MotionDiagnostics:
         fields = line.split()
         if not fields:
             return
+        if fields[0] == 'P' and len(fields) == 4:
+            try:
+                point = tuple(map(float, fields[1:]))
+                if all(math.isfinite(v) for v in point) and point[2] > 0:
+                    if point != self.point_command:
+                        self.trace.append((self.clock(), 'TX', line))
+                        self.event(line, 'TX')
+                        self.samples.clear()
+                        self.last_motion = None
+                    self.point_command = point
+                    self.command = (0.0, 0.0)
+                    self.last_velocity_at = self.clock()
+                    self.point_refreshes += 1
+                    return
+            except ValueError:
+                pass
         if fields[0] == 'V' and len(fields) == 3:
             try:
                 values = tuple(map(float, fields[1:]))
@@ -42,6 +60,7 @@ class MotionDiagnostics:
                         self.samples.clear()
                         self.last_motion = None
                     self.command = values
+                    self.point_command = None
                     return
             except ValueError:
                 pass
@@ -49,12 +68,13 @@ class MotionDiagnostics:
         self.event(line, 'TX')
         if fields[0] in ('S', 'RESET'):
             self.command = (0.0, 0.0)
+            self.point_command = None
 
     def received(self, line):
         fields = line.split()
         if not fields:
             return
-        if fields[0] in ('READY', 'STATE', 'ERR', 'EVENT', 'OK', 'MAP', 'BOUNDS', 'LIMITS'):
+        if fields[0] in ('READY', 'STATE', 'ERR', 'EVENT', 'OK', 'MAP', 'BOUNDS', 'LIMITS', 'CAPS'):
             self.trace.append((self.clock(), 'RX', line[:180]))
         if fields[0] in ('READY', 'ERR', 'EVENT'):
             self.event(line, 'RX')
@@ -84,9 +104,9 @@ class MotionDiagnostics:
                 else:
                     self.samples.append(sample)
                 estimate = self.estimate()
-                if fields[5] == '1' and math.hypot(*self.command) > 0 and estimate is not None:
+                if fields[5] == '1' and (math.hypot(*self.command) > 0 or self.point_command) and estimate is not None:
                     self.last_motion = dict(estimate, t=now, command_xy=list(self.command),
-                                            commanded_speed=math.hypot(*self.command))
+                                            commanded_speed=self.point_command[2] if self.point_command else math.hypot(*self.command))
             except (ValueError, OverflowError):
                 return
 
@@ -106,6 +126,10 @@ class MotionDiagnostics:
 
     def display_text(self):
         estimate = self.estimate()
+        if self.point_command is not None:
+            x, y, speed = self.point_command
+            feedback = 'waiting for feedback' if estimate is None else f"controller estimate {estimate['speed']:.1f} mm/s"
+            return f'Flower target X {x:g}, Y {y:g} mm · requested {speed:g} mm/s · {feedback}'
         if self.last_motion is not None and (estimate is None or estimate['speed'] == 0):
             age = max(0, self.clock() - self.last_motion['t'])
             return (f"Last jog · sent {self.last_motion['commanded_speed']:.1f} mm/s · "
@@ -139,6 +163,14 @@ class MotionDiagnostics:
                 'feedback_age_s': max(0, now-self.samples[-1][0]) if self.samples else None,
                 'velocity_refresh_age_s': max(0, now-self.last_velocity_at) if self.last_velocity_at is not None else None,
                 'velocity_refreshes': self.velocity_refreshes,
+                'motion_space': controller.motion_space,
+                'flower_grid': {'rows': controller.grid.rows, 'columns': controller.grid.columns, 'spacing': controller.grid.spacing},
+                'grid_keyboard_mode': controller.grid_keyboard_mode,
+                'grid_input_cursor_xy_mm': controller.grid_cursor,
+                'grid_target_xy_mm': controller.grid_target,
+                'grid_target_supported': controller.supports_grid_targets,
+                'last_sent_point_command': self.point_command,
+                'point_refreshes': self.point_refreshes,
                 'control_events': [{'age_s': max(0, now-t), 'origin': origin, 'detail': detail}
                                    for t, origin, detail in self.events],
                 'recent_messages': [{'age_s': max(0, now-t), 'direction': direction, 'line': line}

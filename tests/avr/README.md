@@ -24,3 +24,15 @@ node tests/avr/independent_servo.cjs /tmp/ripple-uno-timing/Ripple_Velocity.ino.
 ```
 
 This additional machine-code test starts axis movement without sending H, changes H/L while velocity commands continue, checks the acknowledged servo states and pulse rates in each interval, and verifies startup-reference/watchdog guards. It also sets a stationary reference while the tool is open. `independent_servo_results.json` records the verified source hash and measured output from the matched protocol-4 sketch. No physical serial device is opened.
+
+## Flower-grid firmware extension
+
+The updated sketch advertises `CAPS GRID_TARGET` and adds bounded `P x y speed` moves while retaining protocol 4 and the optimized free-velocity loop. `grid_motion_results.json` records the existing free-speed and independent-servo regressions rerun against that extension's exact source hash. Historical before/after JSONs above retain their original hashes and are not claims about a later build. Native grid endpoint/mapping/boundary checks also run through `python -m unittest discover -s tests -v`.
+
+To execute finite point moves on the compiled Uno CPU, including negative staging, origin/max-boundary landings, unequal motor ratios, arbitrary-reference rounding, replacement targets, watchdog and STOP:
+
+```sh
+node tests/avr/grid_targets.cjs /tmp/ripple-uno-timing/Ripple_Velocity.ino.hex
+```
+
+`grid_target_results.json` records this separate P-command check and its exact source hash. This exercises AVR floating-point/long arithmetic and GPIO pulses, in addition to the native host harness. No physical board is accessed.

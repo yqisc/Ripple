@@ -1,5 +1,7 @@
 # Current integration
 
+Flower-grid targeting is now optional alongside Free motion. The firmware retains protocol 4 and advertises `CAPS GRID_TARGET` for bounded P point moves using the same scheduler. See [FLOWER_GRID.md](FLOWER_GRID.md) for both keyboard styles, hand snapping, shared limits and negative reference behavior. The previously recorded exact source hashes apply to the baseline, not this extension; active firmware needs re-uploading for grid support.
+
 This release combines our continuous velocity motor controller/UI with G's working MediaPipe integration. See [setup and operation](SETUP_AND_OPERATION.md) and [debugging](DEBUGGING.md).
 
 ## Motor and servo control

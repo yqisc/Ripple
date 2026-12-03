@@ -206,6 +206,8 @@ Reference is required each launch/reconnect/reset. Re-reference after manually m
 
 ## 7. Keyboard and independent servo
 
+For optional nearest-flower destinations, choose **Flower grid** under Motion and see [FLOWER_GRID.md](FLOWER_GRID.md). It has editable rows/columns/spacing, Continuous cursor and One flower per press styles, shared machine limits, and negative startup support. Free mode retains the controls below; in Grid mode releasing a direction finishes the selected flower, while explicit stops/focus/input faults remain immediate. Grid requires the updated firmware's `CAPS GRID_TARGET` response in addition to protocol 4.
+
 | Input | Behavior |
 | --- | --- |
 | Hold W / A / S / D | Logical +Y / −X / −Y / +X |
@@ -263,6 +265,7 @@ Protocol 4 is newline-terminated ASCII at 9600 baud. The UI timer services contr
 | `RESET` | Stop, close servo, invalidate reference, restore limits |
 | `INIT x y` | Set measured reference with axes stopped; either servo state allowed |
 | `V vx vy` | Request logical mm/s; refresh within watchdog interval |
+| `P x y speed` | Updated firmware: bounded absolute point using the existing scheduler; requires `CAPS GRID_TARGET` |
 | `S` | Stop axes |
 | `H` / `L` | Open / close servo without stopping axes |
 | `BOUNDS xmin xmax ymin ymax` | Stop and set rectangle |
@@ -299,7 +302,7 @@ Optional actual MediaPipe inference on generated pixels, with dependencies/model
 RIPPLE_TEST_HAND_MODEL=1 QT_QPA_PLATFORM=offscreen python -m unittest discover -s tests -v
 ```
 
-On the reference machine all **100 tests**, including generated-image inference, pass; the protocol-4 sketch also compiles for Uno. Optional AVR CPU/UART/timer/GPIO simulation is in `tests/avr/README.md`. It measures emitted pulses, not physical travel.
+The original independent-servo baseline passed all 100 tests, including generated-image inference; flower-grid tests extend that suite. The updated protocol-4 sketch also compiles for Uno. Optional AVR CPU/UART/timer/GPIO simulation is in `tests/avr/README.md`. It measures emitted pulses, not physical travel. The stored older timing records identify their exact source hashes; do not assume they describe every later build.
 
 **Do not use bare root test discovery or execute `test.py`, `camera.py`, or `hand_gantry_continuous.py` as tests.** These legacy scripts may open real ports/cameras. Always use `discover -s tests`. `python run_gantry.py --demo` uses synthetic devices and ignores saved machine settings.
 

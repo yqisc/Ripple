@@ -202,6 +202,8 @@ Launch via `run_gantry.py` and verify the intended interpreter. Reinstall base r
 
 ## 10. Reproducible evidence for the next person
 
+For Flower grid, check `CAPS GRID_TARGET` (READY 4 alone is insufficient), whether any flowers lie inside active machine bounds, selected row/column/target and the raw cursor. Releasing WASD normally finishes the selected point in Continuous cursor style; a held key does not repeat in One flower per press. An off-grid reference is accepted without automatic snapping. STOP/focus/input faults can intentionally leave the payload between flowers. See [FLOWER_GRID.md](FLOWER_GRID.md) for behavior, target error messages and step quantization. Free and grid share the same bounds and explicit override; no grid operation automatically bypasses limits.
+
 Capture: Git commit, uploaded sketch path and upload time, board type, dependency versions, current settings diff, one-key physical observations, pulley reversal observations and a fresh diagnostic report. State whether you tapped or held a key and whether limits were intentionally off. Keep camera/USB selection and live operation under the operator's control.
 
 Use `python -m unittest discover -s tests -v` with offscreen Qt for software checks. Never run legacy root `test.py` or bare root test discovery: it can access physical hardware. Use the documented native/Uno/AVR tests before claiming a code change fixes a pin-timing defect. An IDE Verify success is not upload proof; a source hash is not evidence of what is flashed; a counter change is not evidence of physical travel.

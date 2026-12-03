@@ -35,11 +35,17 @@ const long PHASE_ONE = 1L << 24;
 long phaseA = 0, phaseB = 0, incrementA = 0, incrementB = 0;
 long edgeMinX = 0, edgeMaxX = 0, edgeMinY = 0, edgeMaxY = 0;
 long guardMinX = 0, guardMaxX = 0, guardMinY = 0, guardMaxY = 0;
+// Finite point moves share the velocity scheduler but stop on motor counters.
+// Full bounds (without the free-jog one-step margin) allow boundary flowers.
+long pointMinX = 0, pointMaxX = 0, pointMinY = 0, pointMaxY = 0;
+long pointTargetA = 0, pointTargetB = 0;
+bool pointActive = false;
 int requestedDirX = 0, requestedDirY = 0;
 unsigned long tickIntervalUs = MIN_STEP_INTERVAL_US;
 unsigned long lastVelocityMs = 0, lastTickUs = 0, lastStateMs = 0, lastLimitsMs = 0;
 char input[112];
 char lastVelocityText[56] = "";
+char lastPointText[80] = "";
 byte inputLength = 0;
 bool inputOverflow = false;
 
@@ -76,6 +82,10 @@ void refreshCoordinateLimits() {
   edgeMaxX = (long)ceil((maxX - referenceX) * scale - 2);
   edgeMinY = (long)floor((minY - referenceY) * scale + 2);
   edgeMaxY = (long)ceil((maxY - referenceY) * scale - 2);
+  pointMinX = (long)ceil((minX - referenceX) * scale - 0.0001f);
+  pointMaxX = (long)floor((maxX - referenceX) * scale + 0.0001f);
+  pointMinY = (long)ceil((minY - referenceY) * scale - 0.0001f);
+  pointMaxY = (long)floor((maxY - referenceY) * scale + 0.0001f);
   guardMinX = (long)ceil((-POSITION_GUARD_MM - referenceX) * scale);
   guardMaxX = (long)floor((POSITION_GUARD_MM - referenceX) * scale);
   guardMinY = (long)ceil((-POSITION_GUARD_MM - referenceY) * scale);
@@ -94,6 +104,8 @@ bool moving() { return rateA != 0 || rateB != 0; }
 int direction(float value) { return value > 0 ? 1 : (value < 0 ? -1 : 0); }
 
 void stopMotion() {
+  pointActive = false;
+  lastPointText[0] = '\0';
   requestedX = requestedY = plannedX = plannedY = 0;
   rateA = rateB = peakRate = phaseA = phaseB = 0;
   incrementA = incrementB = 0;
@@ -121,6 +133,7 @@ void reportReady() {
   Serial.print("READY 4 "); Serial.print(STEPS_PER_MM, 4);
   Serial.print(' '); Serial.print(MAX_MOTOR_RATE, 1);
   Serial.print(' '); Serial.print(maxX - minX, 3); Serial.print(' '); Serial.println(maxY - minY, 3);
+  Serial.println("CAPS GRID_TARGET");
 }
 void reportState() {
   Serial.print("STATE "); Serial.print(initialized ? 1 : 0);
@@ -177,6 +190,78 @@ void planVelocity() {
   }
 }
 
+bool pointInside(long a, long b) {
+  long x, y;
+  motorPositionTicks(a, b, x, y);
+  if (x < guardMinX || x > guardMaxX || y < guardMinY || y > guardMaxY) return false;
+  return !limitsEnabled || (x >= pointMinX && x <= pointMaxX && y >= pointMinY && y <= pointMaxY);
+}
+
+bool choosePointTarget(float x, float y, long &targetA, long &targetB) {
+  // Round in motor space, then inspect neighbouring lattice points. An
+  // arbitrary measured reference can put the closest rounded point just
+  // outside a boundary; select the nearest representable in-bounds point.
+  float idealA, idealB;
+  logicalToMotors(x - referenceX, y - referenceY, idealA, idealB);
+  idealA *= STEPS_PER_MM; idealB *= STEPS_PER_MM;
+  long roundedA = lround(idealA), roundedB = lround(idealB);
+  bool found = false;
+  float best = 0;
+  for (int da = -1; da <= 1; ++da) {
+    for (int db = -1; db <= 1; ++db) {
+      long a = roundedA + da, b = roundedB + db;
+      if (!pointInside(a, b)) continue;
+      float errorA = a - idealA, errorB = b - idealB;
+      float error = errorA * errorA + errorB * errorB;
+      if (!found || error < best) {
+        found = true; best = error; targetA = a; targetB = b;
+      }
+    }
+  }
+  return found;
+}
+
+void planPoint(float speed) {
+  long da = pointTargetA - aPosition, db = pointTargetB - bPosition;
+  if (!da && !db) { stopMotion(); reportState(); return; }
+  long dxTicks, dyTicks;
+  motorPositionTicks(da, db, dxTicks, dyTicks);
+  float dx = dxTicks / (2 * STEPS_PER_MM), dy = dyTicks / (2 * STEPS_PER_MM);
+  float distance = sqrt(dx * dx + dy * dy);
+  float nextA = da * speed / distance, nextB = db * speed / distance;
+  bool restart = !moving() || direction(nextA) != direction(rateA) || direction(nextB) != direction(rateB);
+  float peak = fmax(fabs(nextA), fabs(nextB));
+  if (peak > MAX_MOTOR_RATE) { nextA *= MAX_MOTOR_RATE / peak; nextB *= MAX_MOTOR_RATE / peak; peak = MAX_MOTOR_RATE; }
+  if (restart) { phaseA = phaseB = 0; lastTickUs = micros(); }
+  digitalWrite(A_DIR, (nextA >= 0) ^ INVERT_A);
+  digitalWrite(B_DIR, (nextB >= 0) ^ INVERT_B);
+  requestedX = plannedX = dx / distance * speed;
+  requestedY = plannedY = dy / distance * speed;
+  requestedDirX = direction(requestedX); requestedDirY = direction(requestedY);
+  blockedAxes = 0;
+  rateA = nextA; rateB = nextB; peakRate = peak;
+  tickIntervalUs = (unsigned long)ceil(1000000.0 / peak);
+  incrementA = lround(nextA / peak * PHASE_ONE);
+  incrementB = lround(nextB / peak * PHASE_ONE);
+}
+
+bool pointAxisStepAllowed(long current, long next, long minimum, long maximum) {
+  // A reference outside the rectangle is legal; travel can only recover
+  // inward until it is inside. Never grant an initialization limit bypass.
+  if (current < minimum) return next >= current && next <= maximum;
+  if (current > maximum) return next <= current && next >= minimum;
+  return next >= minimum && next <= maximum;
+}
+
+bool pointPulseAllowed(int stepA, int stepB, long currentX, long currentY) {
+  long nextX, nextY;
+  motorPositionTicks(aPosition + stepA, bPosition + stepB, nextX, nextY);
+  if (nextX < guardMinX || nextX > guardMaxX || nextY < guardMinY || nextY > guardMaxY) return false;
+  return !limitsEnabled ||
+         (pointAxisStepAllowed(currentX, nextX, pointMinX, pointMaxX) &&
+          pointAxisStepAllowed(currentY, nextY, pointMinY, pointMaxY));
+}
+
 void processCommand(char *text) {
   float values[4];
   if (!strcmp(text, "S")) {
@@ -220,13 +305,38 @@ void processCommand(char *text) {
     limitsEnabled = false; overrideActive = true;
     overrideStartedMs = millis(); overrideDurationMs = (unsigned long)values[0]; reportLimits(); reportState();
   } else if (!strncmp(text, "INIT ", 5)) {
+    if (pointActive && moving()) { stopMotion(); Serial.println("ERR STOP_BEFORE_INIT"); return; }
     if (moving()) { Serial.println("ERR STOP_BEFORE_INIT"); return; }
     if (!parseNumbers(text + 5, values, 2)) { Serial.println("ERR REFERENCE"); return; }
     stopMotion(); referenceX = values[0]; referenceY = values[1];
     aPosition = bPosition = 0; initialized = true;
     refreshCoordinateLimits();
     Serial.println("OK INIT"); reportState();
+  } else if (!strncmp(text, "P ", 2)) {
+    if (pointActive && lastPointText[0] && !strcmp(text, lastPointText)) {
+      lastVelocityMs = millis();
+      return;
+    }
+    if (!parseNumbers(text + 2, values, 3) || values[2] <= 0) {
+      stopMotion(); Serial.println("ERR TARGET"); return;
+    }
+    if (!initialized) { stopMotion(); Serial.println("ERR NOT_INITIALIZED"); return; }
+    if (limitsEnabled && (values[0] < minX || values[0] > maxX || values[1] < minY || values[1] > maxY)) {
+      stopMotion(); Serial.println("ERR TARGET_BOUNDS"); return;
+    }
+    long targetA, targetB;
+    if (!choosePointTarget(values[0], values[1], targetA, targetB)) {
+      stopMotion(); Serial.println("ERR TARGET_UNREACHABLE"); return;
+    }
+    lastVelocityText[0] = '\0';
+    pointTargetA = targetA; pointTargetB = targetB;
+    pointActive = true; lastVelocityMs = millis();
+    planPoint(values[2]);
+    if (pointActive && strlen(text) < sizeof(lastPointText)) strcpy(lastPointText, text);
+    else lastPointText[0] = '\0';
   } else if (!strncmp(text, "V ", 2)) {
+    if (pointActive) { phaseA = phaseB = 0; lastTickUs = micros(); }
+    pointActive = false; lastPointText[0] = '\0';
     // A held key sends the same validated command every 100 ms. Re-parsing
     // its decimal numbers with strtod pauses the Uno for several pulse periods.
     if (lastVelocityText[0] && !strcmp(text, lastVelocityText)) {
@@ -261,17 +371,46 @@ void serviceMotion() {
   if ((unsigned long)(now - lastTickUs) < tickIntervalUs) return;
   long x, y;
   motorPositionTicks(aPosition, bPosition, x, y);
-  if (blockedAt(x, y) != blockedAxes) planVelocity();
+  if (!pointActive && blockedAt(x, y) != blockedAxes) planVelocity();
   if (!moving() || (unsigned long)(now - lastTickUs) < tickIntervalUs) return;
   // No catch-up bursts. Position is counted only for pulses actually emitted.
   lastTickUs = now;
   phaseA += incrementA; phaseB += incrementB;
   int stepA = phaseA >= PHASE_ONE ? 1 : (phaseA <= -PHASE_ONE ? -1 : 0);
   int stepB = phaseB >= PHASE_ONE ? 1 : (phaseB <= -PHASE_ONE ? -1 : 0);
+  if (pointActive) {
+    // Boundary synchronization may emit one motor a tick early. Its phase
+    // debt must never generate an opposite-direction pulse afterwards.
+    if (stepA && stepA != direction(rateA)) stepA = 0;
+    if (stepB && stepB != direction(rateB)) stepB = 0;
+    if (aPosition == pointTargetA) stepA = 0;
+    if (bPosition == pointTargetB) stepB = 0;
+    if ((stepA || stepB) && !pointPulseAllowed(stepA, stepB, x, y)) {
+      // Integer ratios can leave a motor one step behind at a boundary.
+      // Synchronize the pending pair (or a safe single step) rather than
+      // crossing the rectangle or stopping one pulse short of a flower.
+      int towardA = (pointTargetA > aPosition) - (pointTargetA < aPosition);
+      int towardB = (pointTargetB > bPosition) - (pointTargetB < bPosition);
+      if (pointPulseAllowed(towardA, towardB, x, y)) {
+        stepA = towardA; stepB = towardB;
+      } else if (towardA && pointPulseAllowed(towardA, 0, x, y)) {
+        stepA = towardA; stepB = 0;
+      } else if (towardB && pointPulseAllowed(0, towardB, x, y)) {
+        stepA = 0; stepB = towardB;
+      } else {
+        stopMotion(); Serial.println("ERR TARGET_PATH_BOUNDS"); reportState(); return;
+      }
+    }
+  }
   long nextX, nextY;
   motorPositionTicks(aPosition + stepA, bPosition + stepB, nextX, nextY);
   if (nextX < guardMinX || nextX > guardMaxX || nextY < guardMinY || nextY > guardMaxY) {
     stopMotion(); initialized = false; Serial.println("EVENT POSITION_RANGE"); reportState(); return;
+  }
+  if (pointActive && limitsEnabled &&
+      (!pointAxisStepAllowed(x, nextX, pointMinX, pointMaxX) ||
+       !pointAxisStepAllowed(y, nextY, pointMinY, pointMaxY))) {
+    stopMotion(); Serial.println("ERR TARGET_PATH_BOUNDS"); reportState(); return;
   }
   if (stepA) { phaseA -= stepA * PHASE_ONE; digitalWrite(A_PUL, LOW); }
   if (stepB) { phaseB -= stepB * PHASE_ONE; digitalWrite(B_PUL, LOW); }
@@ -279,6 +418,9 @@ void serviceMotion() {
     delayMicroseconds(PULSE_WIDTH_US);
     digitalWrite(A_PUL, HIGH); digitalWrite(B_PUL, HIGH);
     aPosition += stepA; bPosition += stepB;
+    if (pointActive && aPosition == pointTargetA && bPosition == pointTargetB) {
+      stopMotion(); reportState();
+    }
   }
 }
 

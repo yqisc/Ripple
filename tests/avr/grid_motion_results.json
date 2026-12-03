@@ -1,0 +1,206 @@
+{
+  "protocol": 4,
+  "capability": "GRID_TARGET",
+  "source_sha256": "5c3497d9ea07317f0d943bd1a9c94c0927c44ac0fcafea1c32eb1e9924e62c70",
+  "method": "Compiled Uno CPU/peripheral simulation; no physical devices.",
+  "board": "arduino:avr:uno",
+  "cpu_hz": 16000000,
+  "free_velocity_rates": {
+    "passed": true,
+    "results": [
+      {
+        "requested_mm_s": 5,
+        "expected_steps_s": 400,
+        "emitted_steps_s": 398,
+        "emitted_mm_s": 4.975,
+        "median_gap_us": 2506,
+        "worst_gap_us": 3594,
+        "states": [
+          {
+            "time": 1.9415993125,
+            "line": "STATE 1 1 105.238 100.000 1 0"
+          },
+          {
+            "time": 2.1423053125,
+            "line": "STATE 1 1 106.238 100.000 1 0"
+          }
+        ],
+        "errors": []
+      },
+      {
+        "requested_mm_s": 15,
+        "expected_steps_s": 1200,
+        "emitted_steps_s": 1163,
+        "emitted_mm_s": 14.5375,
+        "median_gap_us": 859,
+        "worst_gap_us": 2373,
+        "states": [
+          {
+            "time": 1.9416221875,
+            "line": "STATE 1 1 115.313 100.000 1 0"
+          },
+          {
+            "time": 2.1423061875,
+            "line": "STATE 1 1 118.225 100.000 1 0"
+          }
+        ],
+        "errors": []
+      },
+      {
+        "requested_mm_s": 50,
+        "expected_steps_s": 4000,
+        "emitted_steps_s": 3896,
+        "emitted_mm_s": 48.7,
+        "median_gap_us": 252,
+        "worst_gap_us": 1828,
+        "states": [
+          {
+            "time": 1.9416049375,
+            "line": "STATE 1 1 151.337 100.000 1 0"
+          },
+          {
+            "time": 2.1423185625,
+            "line": "STATE 1 1 161.113 100.000 1 0"
+          }
+        ],
+        "errors": []
+      }
+    ]
+  },
+  "independent_servo": {
+    "passed": true,
+    "results": [
+      {
+        "protocol": 4,
+        "method": "Actual Uno machine-code simulation; no physical devices.",
+        "servo_and_travel": [
+          {
+            "servo": "closed_before_any_H",
+            "motor_a_steps_s": 1164.2857142857144,
+            "motor_b_steps_s": 1164.2857142857144,
+            "inferred_vx_mm_s": 14.55357142857143,
+            "inferred_vy_mm_s": 0,
+            "inferred_path_speed_mm_s": 14.55357142857143,
+            "interval_us": {
+              "median": 859.3125000000423,
+              "p99": 873.6250000001,
+              "max": 2373.187499999929
+            },
+            "statuses": [
+              {
+                "t": 1.45114525,
+                "line": "STATE 1 0 113.275 100.000 1 0"
+              },
+              {
+                "t": 1.6528298125,
+                "line": "STATE 1 0 116.213 100.000 1 0"
+              }
+            ],
+            "errors": []
+          },
+          {
+            "servo": "open",
+            "motor_a_steps_s": 1161.6666666666665,
+            "motor_b_steps_s": 1161.6666666666665,
+            "inferred_vx_mm_s": 14.520833333333332,
+            "inferred_vy_mm_s": 0,
+            "inferred_path_speed_mm_s": 14.520833333333332,
+            "interval_us": {
+              "median": 859.3124999998203,
+              "p99": 867.0625000002374,
+              "max": 2339.062499999933
+            },
+            "statuses": [
+              {
+                "t": 2.485438625,
+                "line": "STATE 1 1 128.325 100.000 1 0"
+              },
+              {
+                "t": 2.686056,
+                "line": "STATE 1 1 131.238 100.000 1 0"
+              }
+            ],
+            "errors": []
+          },
+          {
+            "servo": "closed_mid_move",
+            "motor_a_steps_s": 1165.0000000000007,
+            "motor_b_steps_s": 1165.0000000000007,
+            "inferred_vx_mm_s": 14.562500000000009,
+            "inferred_vy_mm_s": 0,
+            "inferred_path_speed_mm_s": 14.562500000000009,
+            "interval_us": {
+              "median": 859.3124999998203,
+              "p99": 873.6250000001,
+              "max": 2471.812500000059
+            },
+            "statuses": [
+              {
+                "t": 3.284067125,
+                "line": "STATE 1 0 139.925 100.000 1 0"
+              },
+              {
+                "t": 3.48579425,
+                "line": "STATE 1 0 142.863 100.000 1 0"
+              }
+            ],
+            "errors": []
+          },
+          {
+            "servo": "open_again",
+            "motor_a_steps_s": 1163.333333333334,
+            "motor_b_steps_s": 1165.0000000000007,
+            "inferred_vx_mm_s": 14.552083333333343,
+            "inferred_vy_mm_s": -0.01041666666666714,
+            "inferred_path_speed_mm_s": 14.552087061560018,
+            "interval_us": {
+              "median": 859.3124999998203,
+              "p99": 867.0625000002374,
+              "max": 2432.624999999966
+            },
+            "statuses": [
+              {
+                "t": 4.0848395625,
+                "line": "STATE 1 1 151.575 100.000 1 0"
+              },
+              {
+                "t": 4.28658,
+                "line": "STATE 1 1 154.513 100.000 1 0"
+              }
+            ],
+            "errors": []
+          },
+          {
+            "servo": "closed_again",
+            "motor_a_steps_s": 1161.8181818181822,
+            "motor_b_steps_s": 1161.8181818181822,
+            "inferred_vx_mm_s": 14.522727272727277,
+            "inferred_vy_mm_s": 0,
+            "inferred_path_speed_mm_s": 14.522727272727277,
+            "interval_us": {
+              "median": 859.3125000002644,
+              "p99": 867.6250000005937,
+              "max": 2379.562499999821
+            },
+            "statuses": [
+              {
+                "t": 4.884577625,
+                "line": "STATE 1 0 163.212 100.000 1 0"
+              },
+              {
+                "t": 5.0852898125,
+                "line": "STATE 1 0 166.125 100.000 1 0"
+              }
+            ],
+            "errors": []
+          }
+        ],
+        "guards": {
+          "reference_required": true,
+          "watchdog_stops_axes": true,
+          "reference_allowed_with_servo_open": true
+        }
+      }
+    ]
+  }
+}
