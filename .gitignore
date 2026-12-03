@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+gesture_recognizer.task
+.venv-ripple/
+
+/reference/*.zip
+/build/
+/build-*/

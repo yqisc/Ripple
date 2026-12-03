@@ -1,0 +1,16 @@
+{
+  "bounds": [
+    0.0,
+    225.0,
+    0.0,
+    175.0
+  ],
+  "drive": {
+    "mode": 0,
+    "swap": false,
+    "invert_x": false,
+    "invert_y": true
+  },
+  "speed": 40.0,
+  "servo_key_mode": "Toggle"
+}
